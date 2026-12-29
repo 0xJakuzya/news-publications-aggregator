@@ -17,6 +17,7 @@ class MongoDBClient:
         self.clusters = db["news_clusters"]
         self.selections = db["digest_selections"]
         self.drafts = db["digest_drafts"]
+        self.checkpoints = db["checkpoints"]
         self.create_indexes()
 
     def create_indexes(self):
@@ -29,27 +30,29 @@ class MongoDBClient:
         for msg in messages:
             key = {"id": msg["id"], "channel_id": msg["channel_id"]}
             text = msg["message"]
+            digest = sha256(text.encode("utf-8")).hexdigest()
             result = self.raw.update_one(
                 key,
-                {
-                    "$setOnInsert": {
-                        "id": msg["id"],
-                        "channel_id": msg["channel_id"],
-                        "created_at": now,
-                    },
+                [{
                     "$set": {
-                        "message": text,
+                        "message": {"$literal": text},
                         "views": msg.get("views"),
                         "date": msg.get("date"),
-                        "channel_username": msg.get("channel_username"),
-                        "is_processed": msg.get("is_processed", False),
-                        "updated_at": now
+                        "channel_username": {"$literal": msg.get("channel_username")},
+                        "created_at": {"$ifNull": ["$created_at", now]},
+                        "updated_at": now,
+                        "is_processed": {
+                            "$cond": [
+                                {"$eq": ["$message", {"$literal": text}]},
+                                {"$ifNull": ["$is_processed", False]},
+                                False
+                            ]
+                        }
                     }
-                },
+                }],
                 upsert=True
             )
-            count += 1 if result.upserted_id else 0
-            digest = sha256(text.encode("utf-8")).hexdigest()
+            count += int(result.upserted_id is not None)
             self.processed.update_one({**key, "source_hash": {"$ne": digest}}, {"$set": {"is_processed": False}})
         return count
 
@@ -62,6 +65,7 @@ class MongoDBClient:
                 digest = sha256(msg["message"].encode("utf-8")).hexdigest()
                 fields.update(source_hash=digest, is_processed=True, processed_at=now)
                 self.processed.update_one(key, {"$set": fields, "$unset": {"message": ""}}, upsert=True)
+                self.raw.update_one({**key, "message": msg["message"]}, {"$set": {"is_processed": True}})
 
     def get_messages(self):
         return list(self.processed.find({}))
@@ -77,9 +81,17 @@ class MongoDBClient:
         ids = {"$type": ["int", "long"]}
         return self.processed.find({"id": ids, "channel_id": ids})
 
+    def iter_raw_messages(self):
+        return self.raw.find({"is_processed": {"$ne": True}})
+
     def get_event_messages(self, start, end):
         query = {"date": {"$gte": start, "$lt": end}, "is_processed": {"$ne": False}}
         return self.processed.find(query).sort([("date", 1), ("channel_id", 1), ("id", 1)])
+
+    def get_checkpoint(self, source):
+        checkpoint = self.checkpoints.find_one({"_id": source})
+        return checkpoint["last_id"] if checkpoint else None
+
 
     def save_events(self, start, end, events):
         scope = {"window_start": start, "window_end": end}
@@ -95,6 +107,16 @@ class MongoDBClient:
 
     def save_draft(self, start, end, events):
         self.drafts.replace_one({"_id": start}, {"_id": start, "window_start": start, "window_end": end, "events": events}, upsert=True)
+
+    def save_checkpoint(self, source, last_id):
+        self.checkpoints.update_one(
+            {"_id": source},
+            {
+                "$max": {"last_id": last_id},
+                "$set": {"updated_at": datetime.utcnow()}
+            },
+            upsert=True
+        )
 
     def close(self):
         self.client.close()

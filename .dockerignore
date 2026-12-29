@@ -1,0 +1,9 @@
+.env
+.env.*
+.git
+.venv
+sessions/
+*.session*
+data/
+models/
+__pycache__/

@@ -16,16 +16,18 @@ class TelegramScraper(BaseScraper):
         self.api_id = os.getenv("TELEGRAM_API_ID")
         self.api_hash = os.getenv("TELEGRAM_API_HASH")
         self.client = None
-
         session_path = Path(os.getenv("SESSION_DIR", "sessions")) / (session_name or "session")
         session_path.parent.mkdir(parents=True, exist_ok=True)
         self.session_name = str(session_path)
 
-    async def connect(self):
+    async def connect(self, interactive=True):
         self.client = TelegramClient(self.session_name, self.api_id, self.api_hash)
         await self.client.connect()
 
         if not await self.client.is_user_authorized():
+            if not interactive:
+                raise RuntimeError("telegram session is not authorized")
+            
             while True:
                 qr_login = await self.client.qr_login()
                 wait_task = asyncio.create_task(qr_login.wait())
@@ -39,18 +41,29 @@ class TelegramScraper(BaseScraper):
                 try:
                     await wait_task
                     break
+
                 except asyncio.TimeoutError:
                     continue
+
                 except SessionPasswordNeededError:
-                    password = getpass("Введите пароль двухэтапной аутентификации Telegram: ")
+                    password = getpass("enter your telegram password: ")
                     await self.client.sign_in(password=password)
                     break
+
         return True
 
-    async def parse_channel(self, channel_name, limit=100):
-        channel = await self.client.get_entity(channel_name)
+    async def parse(self, source, limit=100, min_id=None):
+        channel = await self.client.get_entity(source)
         messages = []
-        async for message in self.client.iter_messages(channel, limit=limit):
+        kwargs = {"limit": limit}
+
+        if min_id is not None:
+            kwargs = {"min_id": min_id, "reverse": True}
+
+        async for message in self.client.iter_messages(channel, **kwargs):
+            if not message.message:
+                continue
+
             if message.message:
                 messages.append({
                     "id": message.id,
@@ -61,7 +74,10 @@ class TelegramScraper(BaseScraper):
                     "channel_username": channel.username,
                     "is_processed": False
                 })
-                
+
+            if len(messages) >= limit:
+                break
+
         return messages
 
     async def disconnect(self):

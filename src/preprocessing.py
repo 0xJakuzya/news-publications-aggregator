@@ -1,7 +1,4 @@
-import os
 import re
-from .mongodb import MongoDBClient
-from .telegram_scraper import TelegramScraper
 from .utils import config
 
 class TextProcessor: 
@@ -131,39 +128,24 @@ class TextProcessor:
         text = self.PATTERNS["spaces"].sub(" ", text)
         return text.strip()
 
-class MessageCollector:
-    def __init__(self, session_name=None):
-        self.mongo = MongoDBClient()
-        self.scraper = TelegramScraper(session_name or os.getenv("SESSION_NAME"))
+class MessageProcessor:
+    def __init__(self, mongo):
+        self.mongo = mongo
         self.cleaner = TextProcessor()
 
-    async def parse_raw_messages(self, channels, limit):
-        raw = []
-        for channel in channels:
-            messages = await self.scraper.parse_channel(channel, limit)
-            if messages:
-                self.mongo.save_raw_messages(messages)
-                raw.extend(messages)
-        return raw
-
-    def clean_raw_messages(self, messages):
-        for msg in messages:
-            msg["cleaned_text"] = self.cleaner.clean(msg["message"])
-            msg["is_processed"] = True
-        return messages
-
-    async def run(self):
-        pipeline_config = config.get("pipeline", {})
-        limit = pipeline_config.get("messages_per_channel")
-        channels = config.get("channels") or []
-        try:
-            await self.scraper.connect()
-            raw = await self.parse_raw_messages(channels, limit)
-        finally:
-            await self.scraper.disconnect()
-        cleaned = self.clean_raw_messages(raw)
-        self.mongo.save_processed_messages(cleaned)
-        return cleaned
-
-    def close(self):
-        self.mongo.close()
+    def run(self, batch_size=100):
+        count = 0
+        with self.mongo.iter_raw_messages() as cursor:
+            batch = []
+            for msg in cursor:
+                msg["cleaned_text"] = self.cleaner.clean(msg["message"])
+                msg["is_processed"] = True
+                batch.append(msg)
+                if len(batch) == batch_size:
+                    self.mongo.save_processed_messages(batch)
+                    count += len(batch)
+                    batch.clear()
+            if batch:
+                self.mongo.save_processed_messages(batch)
+                count += len(batch)
+        return count
