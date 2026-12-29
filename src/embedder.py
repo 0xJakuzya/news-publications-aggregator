@@ -3,11 +3,9 @@ from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid5
 from qdrant_client import models
 from .utils import config
-
 from huggingface_hub import snapshot_download
 from huggingface_hub.errors import LocalEntryNotFoundError
 from sentence_transformers import SentenceTransformer
-
 
 def point_id(channel_id, message_id):
     return str(uuid5(NAMESPACE_URL, f"telegram:{channel_id}:{message_id}"))
