@@ -1,7 +1,5 @@
 x-airflow-common: &airflow-common
-  build:
-    context: .
-    target: airflow
+  image: ghcr.io/0xjakuzya/telegram-news-aggregator-airflow:${IMAGE_TAG:-latest}
   env_file:
     - .env
   environment:
@@ -18,9 +16,6 @@ x-airflow-common: &airflow-common
     EMBEDDING_SERVICE_URL: http://embedding-service:8000
     SESSION_DIR: /opt/airflow/project/sessions
   volumes:
-    - ./dags:/opt/airflow/dags:ro
-    - ./src:/opt/airflow/project/src:ro
-    - ./config:/opt/airflow/project/config:ro
     - ./sessions:/opt/airflow/project/sessions
     - airflow_logs:/opt/airflow/logs
 
@@ -42,9 +37,7 @@ services:
     restart: unless-stopped
 
   embedding-service:
-    build:
-      context: .
-      target: app
+    image: ghcr.io/0xjakuzya/telegram-news-aggregator-app:${IMAGE_TAG:-latest}
     command: python -m uvicorn src.api.embedding:app --host 0.0.0.0 --port 8000
     env_file:
       - .env
@@ -53,8 +46,6 @@ services:
       QDRANT_URL: http://qdrant:6333
       HF_HOME: /app/.cache/huggingface
     volumes:
-      - ./src:/app/src:ro
-      - ./config:/app/config:ro
       - huggingface_cache:/app/.cache/huggingface
     depends_on:
       - mongodb
@@ -88,6 +79,9 @@ services:
     command: api-server
     ports:
       - "127.0.0.1:8080:8080"
+    volumes:
+      - airflow_logs:/opt/airflow/logs
+      - ./airflow-passwords.json:/opt/airflow/simple_auth_manager_passwords.json.generated
     depends_on:
       airflow-init:
         condition: service_completed_successfully
@@ -117,9 +111,7 @@ services:
     restart: unless-stopped
 
   scraper:
-    build:
-      context: .
-      target: app
+    image: ghcr.io/0xjakuzya/telegram-news-aggregator-app:${IMAGE_TAG:-latest}
     profiles:
       - manual
     env_file:
@@ -130,7 +122,6 @@ services:
       SESSION_DIR: /app/sessions
       HF_HOME: /app/.cache/huggingface
     volumes:
-      - ./config:/app/config:ro
       - ./sessions:/app/sessions
       - huggingface_cache:/app/.cache/huggingface
     depends_on:

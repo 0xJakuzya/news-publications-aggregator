@@ -15,3 +15,8 @@ RUN pip install --no-cache-dir \
     pymongo \
     python-dotenv \
     qrcode
+
+COPY --chown=airflow:root src/ /opt/airflow/project/src/
+COPY --chown=airflow:root config/ /opt/airflow/project/config/
+COPY --chown=airflow:root dags/ /opt/airflow/dags/
+ENV PYTHONPATH=/opt/airflow/project

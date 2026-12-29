@@ -14,3 +14,4 @@ codex/
 .pytest_cache/
 .coverage
 htmlcov/
+airflow-passwords.json
