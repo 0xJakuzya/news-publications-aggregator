@@ -53,7 +53,7 @@ class MongoDBClient:
                 upsert=True
             )
             count += int(result.upserted_id is not None)
-            self.processed.update_one({**key, "source_hash": {"$ne": digest}}, {"$set": {"is_processed": False}})
+            self.processed.update_one({**key, "source_hash": {"$ne": digest}}, {"$set": {"is_processed": False, "embedding_pending": True}})
         return count
 
     def save_processed_messages(self, messages):
@@ -66,6 +66,7 @@ class MongoDBClient:
                 fields.update(source_hash=digest, is_processed=True, processed_at=now)
                 self.processed.update_one(key, {"$set": fields, "$unset": {"message": ""}}, upsert=True)
                 self.raw.update_one({**key, "message": msg["message"]}, {"$set": {"is_processed": True}})
+                fields.update(source_hash=digest, is_processed=True, processed_at=now, embedding_pending=True)
 
     def get_messages(self):
         return list(self.processed.find({}))
@@ -77,9 +78,28 @@ class MongoDBClient:
         collection = self.raw if raw else self.processed
         return {(msg["channel_id"], msg["id"]): msg for msg in collection.find(query)}
 
-    def iter_index_messages(self):
+    def iter_index_messages(self, version, force=False):
         ids = {"$type": ["int", "long"]}
-        return self.processed.find({"id": ids, "channel_id": ids})
+        query = {"id": ids, "channel_id": ids}
+        if not force:
+            query["$or"] = [
+                {"embedding_pending": {"$ne": False}},
+                {"index_version": {"$ne": version}}
+            ]
+        return self.processed.find(query)
+
+    def mark_indexed(self, msg, version):
+        query = {"_id": msg["_id"]}
+        for field in ("source_hash", "is_processed", "cleaned_text", "date", "channel_username"):
+            query[field] = msg.get(field)
+        self.processed.update_one(
+            query,
+            {"$set": {
+                "embedding_pending": False,
+                "index_version": version,
+                "indexed_at": datetime.utcnow()
+            }}
+        )
 
     def iter_raw_messages(self):
         return self.raw.find({"is_processed": {"$ne": True}})

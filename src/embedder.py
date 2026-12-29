@@ -45,18 +45,21 @@ class Embedder:
             path = snapshot_download(**files)
         self.model = SentenceTransformer(path, local_files_only=True)
         self.version = model_version()
+        self.index_version = f"{self.qdrant.collection_name}:{self.version}"
 
-    def process_messages(self, batch_size=32):
+    def process_messages(self, batch_size=32, force=False):
         self.qdrant.create_collection(self.model.get_embedding_dimension(), self.version)
-        with self.mongo.iter_index_messages() as cursor:
+        count = 0
+        with self.mongo.iter_index_messages(self.index_version, force=force) as cursor:
             batch = []
             for msg in cursor:
                 batch.append(msg)
                 if len(batch) == batch_size:
-                    self.embedded_batch(batch)
+                    count += self.embedded_batch(batch)
                     batch.clear()
             if batch:
-                self.embedded_batch(batch)
+                count += self.embedded_batch(batch)
+        return count
 
     def embedded_batch(self, batch):
         ids = [point_id(msg["channel_id"], msg["id"]) for msg in batch]
@@ -64,35 +67,51 @@ class Embedder:
         pending = []
         texts = []
         remove = []
+        ready = []
         keys = []
         for pid, msg in zip(ids, batch):
             payload = embedding_payload(msg, self.version)
             previous = old.get(pid)
-            if payload == (previous.payload if previous else None):
-                continue
             key = (msg["channel_id"], msg["id"])
+            if payload is None and previous is None:
+                ready.append(msg)
+                continue
+
+            if payload is not None and previous and payload == previous.payload:
+                ready.append(msg)
+                continue
+
             keys.append(key)
+
             if payload:
                 pending.append((key, pid, payload))
                 texts.append(msg["cleaned_text"].strip())
             else:
                 remove.append((key, pid))
 
-        if not keys:
-            return
-
         vectors = self.model.encode(texts, show_progress_bar=False) if texts else []
         latest = self.mongo.get_messages_by_keys(keys)
         points = []
         stale = []
-        
         for (key, pid, payload), vector in zip(pending, vectors, strict=True):
-            if embedding_payload(latest.get(key, {}), self.version) == payload:
+            msg = latest.get(key, {})
+
+            if embedding_payload(msg, self.version) == payload:
                 points.append(models.PointStruct(id=pid, vector=list(vector), payload=payload))
-        
+                ready.append(msg)
+
         for key, pid in remove:
-            if embedding_payload(latest.get(key, {}), self.version) is None:
+            msg = latest.get(key, {})
+
+            if embedding_payload(msg, self.version) is None:
                 stale.append(pid)
+
+                if msg:
+                    ready.append(msg)
 
         self.qdrant.upsert(points)
         self.qdrant.delete_points(stale)
+        for msg in ready:
+            self.mongo.mark_indexed(msg, self.index_version)
+
+        return len(points)

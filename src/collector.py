@@ -8,7 +8,7 @@ class MessageCollector:
         self.mongo = MongoDBClient()
         self.scraper = TelegramScraper(session_name or os.getenv("SESSION_NAME"))
 
-    async def run(self, interactive=False):
+    async def run(self, interactive=True):
         channels = config.get("channels") or []
         limit = config.get("pipeline", {}).get("messages_per_channel", 50)
         count = 0

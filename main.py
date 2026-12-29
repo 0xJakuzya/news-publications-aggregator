@@ -20,12 +20,12 @@ def main():
             end = today + timedelta(days=1)
             events = EventClusterer(collector.mongo, qdrant).build(today, end)
 
-        if url := os.getenv("LLAMA_CPP_URL"):
-            selection = EventRanker(url).rank(events)
-            collector.mongo.save_selection(today, end, selection)
-            by_id = {event["_id"]: event for event in events}
-            draft = Summarizer(collector.mongo, url).summarize([by_id[item["event_id"]] for item in selection])
-            collector.mongo.save_draft(today, end, draft)
+        # if url := os.getenv("LLAMA_CPP_URL"):
+        #     selection = EventRanker(url).rank(events)
+        #     collector.mongo.save_selection(today, end, selection)
+        #     by_id = {event["_id"]: event for event in events}
+        #     draft = Summarizer(collector.mongo, url).summarize([by_id[item["event_id"]] for item in selection])
+        #     collector.mongo.save_draft(today, end, draft)
 
 if __name__ == "__main__":
     main()

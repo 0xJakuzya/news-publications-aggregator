@@ -21,11 +21,11 @@ def health():
     return {"status": "ok"}
 
 @app.post("/embeddings/index")
-def index_embeddings():
+def index_embeddings(force: bool = False):
     if not lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Indexing is already running")
     try:
-        app.state.embedder.process_messages()
-        return {"status": "success"}
+        count = app.state.embedder.process_messages(force=force)
+        return {"status": "success", "indexed": count}
     finally:
         lock.release()
