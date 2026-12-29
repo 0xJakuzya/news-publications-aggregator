@@ -11,4 +11,6 @@ data/
 /models
 codex/
 .env
-
+.pytest_cache/
+.coverage
+htmlcov/
