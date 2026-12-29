@@ -1,4 +1,4 @@
-# Telegram News Aggregator
+# News Publications Aggregator
 
 An automated ML pipeline for collecting and analyzing Russian-language news publications. The system currently supports Telegram channels, groups semantically related posts into events, and uses a local LLM to generate daily news digests for manual review.
 
